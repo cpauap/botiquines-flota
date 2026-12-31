@@ -98,7 +98,7 @@
 
     function claseSemaforo(item) {
       if (!item.caduca || !item.fecha_caducidad) return "";
-      const hoy = new Date();
+      const hoy = new Date(new Date().toISOString().split("T")[0]);
       const cad = new Date(item.fecha_caducidad);
       const dias = Math.floor((cad - hoy) / (1000 * 60 * 60 * 24));
       if (dias < 0) return "rojo";
