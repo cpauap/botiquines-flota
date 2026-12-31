@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Botiquines Flota - Contraseña nueva</title>
+<link rel="stylesheet" href="estilo.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  .contenedor-login { max-width: 380px; margin: 100px auto; position: relative; z-index: 1; }
+  input { display: block; width: 100%; margin-bottom: 10px; }
+  #mensaje { margin-top: 10px; font-size: 14px; }
+  #mensaje.error { color: var(--rojo); }
+  #mensaje.correcto { color: var(--verde); }
+</style>
+</head>
+<body>
+  <div class="contenedor-login tarjeta">
+    <h2>Contraseña nueva</h2>
+    <form id="formulario" onsubmit="guardarContrasena(); return false;" hidden>
+      <input type="password" id="nueva" placeholder="Contraseña nueva (mínimo 8 caracteres)" autocomplete="new-password">
+      <input type="password" id="repetida" placeholder="Repite la contraseña nueva" autocomplete="new-password">
+      <button id="botonGuardar">Guardar contraseña</button>
+    </form>
+    <p id="mensaje">Comprobando el enlace...</p>
+    <p><a href="index.html">Volver al acceso</a></p>
+  </div>
+
+  <script>
+    const SUPABASE_URL = "https://pfyvliaknlpuawuppsko.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_f3F70B-1EnU3aRpQaFu7_A_szShexxl";
+
+    // Se mira antes de crear el cliente, porque este borra esos datos de la dirección.
+    const enlaceConError = window.location.hash.includes("error_code=");
+    const client = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    function mostrarMensaje(texto, tipo) {
+      const mensaje = document.getElementById("mensaje");
+      mensaje.innerText = texto;
+      mensaje.className = tipo || "";
+    }
+
+    async function comprobarEnlace() {
+      const { data } = await client.auth.getSession();
+      if (enlaceConError || !data.session) {
+        mostrarMensaje("Este enlace ya se ha usado o ha caducado. Vuelve al acceso y pulsa «He olvidado la contraseña» para recibir otro.", "error");
+        return;
+      }
+      document.getElementById("formulario").hidden = false;
+      mostrarMensaje("Cuenta: " + data.session.user.email);
+    }
+
+    async function guardarContrasena() {
+      const nueva = document.getElementById("nueva").value;
+      const repetida = document.getElementById("repetida").value;
+      if (nueva.length < 8) {
+        mostrarMensaje("La contraseña debe tener al menos 8 caracteres.", "error");
+        return;
+      }
+      if (nueva !== repetida) {
+        mostrarMensaje("Las dos contraseñas no son iguales.", "error");
+        return;
+      }
+
+      const boton = document.getElementById("botonGuardar");
+      boton.disabled = true;
+      mostrarMensaje("Guardando...");
+      const { error } = await client.auth.updateUser({ password: nueva });
+      if (error) {
+        boton.disabled = false;
+        if (error.code === "same_password") {
+          mostrarMensaje("Esa es la contraseña que ya tenías. Escribe otra distinta.", "error");
+        } else {
+          mostrarMensaje("No se ha podido guardar: " + error.message, "error");
+        }
+        return;
+      }
+
+      // Cierra la sesión en todos los dispositivos: hay que entrar con la contraseña nueva.
+      await client.auth.signOut();
+      document.getElementById("formulario").hidden = true;
+      mostrarMensaje("Contraseña guardada. Vuelve al acceso y entra con la nueva.", "correcto");
+    }
+
+    comprobarEnlace();
+  </script>
+</body>
+</html>
