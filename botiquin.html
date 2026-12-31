@@ -138,11 +138,20 @@
       cargarLotesAlmacen();
     }
 
+    function ponerCaduca(marcado) {
+      document.getElementById("caduca").checked = marcado;
+      toggleCaduca();
+    }
+
     async function cargarLotesAlmacen() {
+      if (loteSeleccionadoId) {
+        loteSeleccionadoId = null;
+        ponerCaduca(true);
+      }
       const categoriaId = document.getElementById("categoria_id").value;
       const { data: lotes } = await client
         .from("almacen")
-        .select("id, marca, modelo, fecha_caducidad, cantidad")
+        .select("id, marca, modelo, caduca, fecha_caducidad, cantidad")
         .eq("categoria_id", categoriaId)
         .gt("cantidad", 0)
         .order("fecha_caducidad");
@@ -160,8 +169,10 @@
         opt.value = l.id;
         opt.dataset.marca = l.marca;
         opt.dataset.modelo = l.modelo || "";
-        opt.dataset.caducidad = l.fecha_caducidad;
-        opt.innerText = `${[l.marca, l.modelo].filter(Boolean).join(" ")} · cad. ${formatearFecha(l.fecha_caducidad)} · ${l.cantidad} u`;
+        opt.dataset.caduca = l.caduca ? "si" : "no";
+        opt.dataset.caducidad = l.fecha_caducidad || "";
+        const textoCaducidad = !l.caduca ? "no caduca" : l.fecha_caducidad ? "cad. " + formatearFecha(l.fecha_caducidad) : "FALTA LA FECHA";
+        opt.innerText = `${[l.marca, l.modelo].filter(Boolean).join(" ")} · ${textoCaducidad} · ${l.cantidad} u`;
         select.appendChild(opt);
       });
     }
@@ -172,16 +183,24 @@
 
       if (!valor) {
         loteSeleccionadoId = null;
+        ponerCaduca(true);
         seleccionarProductoCatalogo();
         return;
       }
 
-      loteSeleccionadoId = valor;
       const opt = select.selectedOptions[0];
+      const loteCaduca = opt.dataset.caduca === "si";
+      if (loteCaduca && !opt.dataset.caducidad) {
+        alert("A este lote le falta la fecha de caducidad. Ponla primero en Almacén y vuelve a elegirlo.");
+        select.value = "";
+        seleccionarLoteAlmacen();
+        return;
+      }
+
+      loteSeleccionadoId = valor;
       document.getElementById("marca").value = opt.dataset.marca;
       document.getElementById("modelo").value = opt.dataset.modelo;
-      document.getElementById("caduca").checked = true;
-      toggleCaduca();
+      ponerCaduca(loteCaduca);
       document.getElementById("fecha_caducidad").value = opt.dataset.caducidad;
       document.getElementById("marca").disabled = true;
       document.getElementById("modelo").disabled = true;
@@ -624,12 +643,12 @@
       const unidades = Number(cantidad);
       loteSeleccionadoId = document.getElementById("loteAlmacen").value || null;
       if (loteSeleccionadoId) {
-        const { data: stock } = await client.from("almacen").select("categoria_id, marca, modelo, fecha_caducidad, cantidad").eq("id", loteSeleccionadoId).maybeSingle();
+        const { data: stock } = await client.from("almacen").select("categoria_id, marca, modelo, caduca, fecha_caducidad, cantidad").eq("id", loteSeleccionadoId).maybeSingle();
         if (!stock) {
           alert("No se ha podido leer ese lote del almacén. Recarga la página y vuelve a intentarlo.");
           return;
         }
-        if (String(stock.categoria_id) !== categoria_id || stock.marca !== marca || (stock.modelo || "") !== modelo || (stock.fecha_caducidad || "") !== (caduca ? fecha_caducidad : "")) {
+        if (String(stock.categoria_id) !== categoria_id || stock.marca !== marca || (stock.modelo || "") !== modelo || stock.caduca !== caduca || (stock.fecha_caducidad || "") !== (caduca ? fecha_caducidad : "")) {
           alert("El producto no coincide con el lote elegido. Vuelve a elegir el lote, o marca 'No usar almacén'.");
           return;
         }
