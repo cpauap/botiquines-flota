@@ -83,17 +83,37 @@
       });
     }
 
+    // Supabase entrega como máximo unas 1.000 líneas por petición: se piden por tandas hasta que no queden.
+    async function leerCambios(fechaLimite) {
+      const todos = [];
+      while (true) {
+        const { data, error } = await client
+          .from("audit_log")
+          .select("*")
+          .eq("tabla", "material_seguridad")
+          .lte("creado_en", fechaLimite)
+          .order("creado_en", { ascending: true })
+          .order("id", { ascending: true })
+          .range(todos.length, todos.length + 999);
+        if (error) return null;
+        if (data.length === 0) return todos;
+        todos.push(...data);
+      }
+    }
+
     async function consultarFecha() {
       const fecha = document.getElementById("fechaConsulta").value;
       if (!fecha) { alert("Elige una fecha."); return; }
       const fechaLimite = fecha + "T23:59:59";
 
-      const { data: logs } = await client
-        .from("audit_log")
-        .select("*")
-        .eq("tabla", "material_seguridad")
-        .lte("creado_en", fechaLimite)
-        .order("creado_en", { ascending: true });
+      const filas = document.getElementById("filasConsulta");
+      filas.innerHTML = "<tr><td colspan='6'>Consultando...</td></tr>";
+
+      const logs = await leerCambios(fechaLimite);
+      if (!logs) {
+        filas.innerHTML = "<tr><td colspan='6'>No se ha podido leer el histórico completo. Vuelve a pulsar Consultar.</td></tr>";
+        return;
+      }
 
       const relevantes = logs.filter(l => {
         const nuevo = l.datos_nuevos;
@@ -104,7 +124,6 @@
       const ultimoPorUnidad = {};
       relevantes.forEach(l => { ultimoPorUnidad[l.registro_id] = l; });
 
-      const filas = document.getElementById("filasConsulta");
       filas.innerHTML = "";
       Object.values(ultimoPorUnidad).forEach(l => {
         const u = l.datos_nuevos;
