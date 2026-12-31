@@ -510,6 +510,28 @@
         return;
       }
 
+      const unidades = Number(cantidad);
+      loteSeleccionadoId = document.getElementById("loteAlmacen").value || null;
+      if (loteSeleccionadoId) {
+        const { data: stock } = await client.from("almacen").select("categoria_id, marca, modelo, fecha_caducidad, cantidad").eq("id", loteSeleccionadoId).maybeSingle();
+        if (!stock) {
+          alert("No se ha podido leer ese lote del almacén. Recarga la página y vuelve a intentarlo.");
+          return;
+        }
+        if (String(stock.categoria_id) !== categoria_id || stock.marca !== marca || (stock.modelo || "") !== modelo || (stock.fecha_caducidad || "") !== (caduca ? fecha_caducidad : "")) {
+          alert("El producto no coincide con el lote elegido. Vuelve a elegir el lote, o marca 'No usar almacén'.");
+          return;
+        }
+        if (!Number.isInteger(unidades) || unidades < 1) {
+          alert("La cantidad debe ser un número entero, 1 o más.");
+          return;
+        }
+        if (unidades > stock.cantidad) {
+          alert("En ese lote solo quedan " + stock.cantidad + " unidades. No se ha guardado nada.");
+          return;
+        }
+      }
+
       if (reemplazandoId) {
         await client.from("items")
           .update({ estado: "reemplazado", nota: nota || "Reemplazado" })
@@ -534,7 +556,7 @@
 
       if (loteSeleccionadoId) {
         const { data: lote } = await client.from("almacen").select("cantidad").eq("id", loteSeleccionadoId).single();
-        const restante = lote.cantidad - 1;
+        const restante = lote.cantidad - unidades;
         if (restante <= 0) {
           await client.from("almacen").delete().eq("id", loteSeleccionadoId);
         } else {
