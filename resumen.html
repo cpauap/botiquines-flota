@@ -80,11 +80,17 @@
       });
     }
 
+    function estaCaducado(item) {
+      if (!item.caduca || !item.fecha_caducidad) return false;
+      return item.fecha_caducidad < new Date().toISOString().split("T")[0];
+    }
+
     function textoItem(item) {
       const producto = [item.marca, item.modelo].filter(Boolean).join(" ");
       const cantidadTxt = `(${item.cantidad} u)`;
       const fechaTxt = item.caduca ? " - " + formatearFecha(item.fecha_caducidad) : "";
-      return `${producto} ${cantidadTxt}${fechaTxt}`;
+      const caducadoTxt = estaCaducado(item) ? "CADUCADO: " : "";
+      return `${caducadoTxt}${producto} ${cantidadTxt}${fechaTxt}`;
     }
 
     function renderTablaHTML() {
@@ -110,7 +116,8 @@
             const lineas = items.map(item => {
               const estado = estadoItem(item);
               const clase = estado === "rojo" ? "item-rojo" : (estado === "amarillo" ? "item-amarillo" : "");
-              return `<div class="item-linea ${clase}">${textoItem(item)}</div>`;
+              const texto = textoItem(item).replace(/^CADUCADO:/, "<b>CADUCADO:</b>");
+              return `<div class="item-linea ${clase}">${texto}</div>`;
             }).join("");
             fila += `<td>${lineas}</td>`;
           }
