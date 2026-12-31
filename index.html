@@ -9,6 +9,8 @@
   .contenedor-login { max-width: 380px; margin: 100px auto; position: relative; z-index: 1; }
   input { display: block; width: 100%; margin-bottom: 10px; }
   #mensaje { color: var(--rojo); margin-top: 10px; font-size: 14px; }
+  #mensaje.correcto { color: var(--verde); }
+  .olvido { font-size: 14px; margin: 14px 0 0; }
 </style>
 </head>
 <body>
@@ -17,22 +19,59 @@
     <input type="email" id="email" placeholder="Correo">
     <input type="password" id="password" placeholder="Contraseña">
     <button onclick="iniciarSesion()">Entrar</button>
+    <p class="olvido"><a href="#" onclick="recuperarContrasena(); return false;">He olvidado la contraseña</a></p>
     <p id="mensaje"></p>
   </div>
 
   <script>
+    // Si un enlace de recuperación llega a esta pantalla, se pasa a la de contraseña nueva.
+    const vieneDeRecuperacion = /type=recovery|error_code=/.test(window.location.hash);
+    if (vieneDeRecuperacion) {
+      window.location.replace("nueva-contrasena.html" + window.location.hash);
+    }
+
     const SUPABASE_URL = "https://pfyvliaknlpuawuppsko.supabase.co";
     const SUPABASE_KEY = "sb_publishable_f3F70B-1EnU3aRpQaFu7_A_szShexxl";
-    const client = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    const client = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { detectSessionInUrl: !vieneDeRecuperacion } });
 
     async function iniciarSesion() {
       const email = document.getElementById("email").value;
       const password = document.getElementById("password").value;
       const { data, error } = await client.auth.signInWithPassword({ email, password });
       if (error) {
-        document.getElementById("mensaje").innerText = "Error: " + error.message;
+        mostrarMensaje("Error: " + error.message, false);
       } else {
         window.location.href = "inicio.html";
+      }
+    }
+
+    function mostrarMensaje(texto, correcto) {
+      const mensaje = document.getElementById("mensaje");
+      mensaje.innerText = texto;
+      mensaje.className = correcto ? "correcto" : "";
+    }
+
+    let enviandoRecuperacion = false;
+
+    async function recuperarContrasena() {
+      if (enviandoRecuperacion) return;
+      const email = document.getElementById("email").value.trim();
+      if (!email) {
+        mostrarMensaje("Escribe arriba tu correo y vuelve a pulsar «He olvidado la contraseña».", false);
+        return;
+      }
+      enviandoRecuperacion = true;
+      mostrarMensaje("Enviando el correo...", true);
+      const { error } = await client.auth.resetPasswordForEmail(email, {
+        redirectTo: new URL("nueva-contrasena.html", window.location.href).href
+      });
+      enviandoRecuperacion = false;
+      if (!error) {
+        mostrarMensaje("Si ese correo tiene cuenta, recibirás un enlace para poner una contraseña nueva. Mira también en spam.", true);
+      } else if (error.status === 429) {
+        mostrarMensaje("Se han pedido demasiados correos seguidos. Espera una hora y vuelve a intentarlo.", false);
+      } else {
+        mostrarMensaje("No se ha podido enviar el correo: " + error.message, false);
       }
     }
   </script>
