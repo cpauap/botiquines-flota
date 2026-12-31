@@ -9,6 +9,10 @@
   table { margin-top: 15px; }
   #formAlta { margin-top: 20px; border-top: 1px solid var(--gris-borde); padding-top: 15px; }
   #formAlta input, #formAlta select { margin: 4px; }
+  .nota { border-bottom: 1px solid var(--gris-borde); padding: 8px 0; margin-bottom: 8px; }
+  .nota-texto { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .nota-meta { font-size: 12px; color: #666; margin: 4px 0 6px; }
+  .nota textarea, #notaNueva { width: 100%; font-family: inherit; font-size: 14px; padding: 8px; }
 </style>
 </head>
 <body>
@@ -39,10 +43,13 @@
     <br><br>
     Fecha de creación/firma del botiquín:
     <input type="date" id="fechaOrigen" onchange="cambiarFechaOrigen()">
-    <br><br>
-    Observaciones:
-    <br>
-    <textarea id="observaciones" rows="3" style="width: 100%;" onchange="cambiarObservaciones()"></textarea>
+  </div>
+
+  <div class="tarjeta">
+    <h3>Observaciones</h3>
+    <div id="listaNotas"></div>
+    <textarea id="notaNueva" rows="2" placeholder="Añadir una observación..."></textarea>
+    <button onclick="añadirNota()">Añadir observación</button>
   </div>
 
   <div id="documentosSeccion" class="tarjeta">
@@ -89,6 +96,7 @@
     let reemplazandoId = null;
     let editandoId = null;
     let loteSeleccionadoId = null;
+    let notaEnEdicion = null;
 
     function formatearFecha(fechaISO) {
       if (!fechaISO) return "";
@@ -261,12 +269,11 @@
     async function cargarItems() {
       const { data: heli } = await client
         .from("helicopteros")
-        .select("nombre, estado, foto_url, base_id, observaciones")
+        .select("nombre, estado, foto_url, base_id")
         .eq("id", helicopteroId)
         .single();
       document.getElementById("tituloHeli").innerText = "Botiquín - " + heli.nombre;
       document.getElementById("estadoHeli").value = heli.estado;
-      document.getElementById("observaciones").value = heli.observaciones || "";
       if (heli.foto_url) {
         document.getElementById("fotoActual").src = heli.foto_url;
         document.getElementById("fotoActual").style.display = "inline";
@@ -401,12 +408,116 @@
         .eq("id", helicopteroId);
     }
 
-    async function cambiarObservaciones() {
-      const texto = document.getElementById("observaciones").value;
-      await client.from("helicopteros")
-        .update({ observaciones: texto })
-        .eq("id", helicopteroId);
+    function formatearFechaHora(iso) {
+      return new Date(iso).toLocaleString("es-ES", {
+        day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
+      });
     }
+
+    function crearBotonNota(texto, accion) {
+      const boton = document.createElement("button");
+      boton.innerText = texto;
+      boton.style.marginRight = "6px";
+      boton.onclick = accion;
+      return boton;
+    }
+
+    async function cargarNotas() {
+      const contenedor = document.getElementById("listaNotas");
+      const { data: notas, error } = await client
+        .from("notas_helicoptero")
+        .select("*")
+        .eq("helicoptero_id", helicopteroId)
+        .order("creado_en", { ascending: false });
+
+      if (error) {
+        contenedor.innerText = "No se han podido cargar las observaciones. Recarga la página.";
+        return;
+      }
+
+      notaEnEdicion = null;
+      contenedor.innerHTML = "";
+      if (notas.length === 0) {
+        contenedor.innerHTML = "<p class='nota-meta'>Sin observaciones.</p>";
+      }
+
+      notas.forEach(n => {
+        const div = document.createElement("div");
+        div.className = "nota";
+
+        const texto = document.createElement("div");
+        texto.className = "nota-texto";
+        texto.textContent = n.texto;
+
+        const meta = document.createElement("div");
+        meta.className = "nota-meta";
+        meta.innerText = "Creada: " + formatearFechaHora(n.creado_en) +
+          (n.actualizado_en ? " · Editada: " + formatearFechaHora(n.actualizado_en) : "");
+
+        div.append(texto, meta,
+          crearBotonNota("Editar", () => editarNota(div, n)),
+          crearBotonNota("Eliminar", () => eliminarNota(n.id)));
+        contenedor.appendChild(div);
+      });
+    }
+
+    function hayNotaEnEdicion() {
+      if (!notaEnEdicion) return false;
+      alert("Primero guarda o cancela la observación que estás editando.");
+      return true;
+    }
+
+    function editarNota(div, nota) {
+      if (hayNotaEnEdicion()) return;
+      const cuadro = document.createElement("textarea");
+      cuadro.rows = 3;
+      cuadro.value = nota.texto;
+      notaEnEdicion = { cuadro, original: nota.texto };
+      div.innerHTML = "";
+      div.append(cuadro,
+        crearBotonNota("Guardar cambios", () => guardarNota(nota.id, cuadro.value.trim())),
+        crearBotonNota("Cancelar", cargarNotas));
+      cuadro.focus();
+    }
+
+    async function guardarNota(id, texto) {
+      if (!texto) { alert("La observación está vacía. Si ya no hace falta, usa Eliminar."); return; }
+      const { error } = await client.from("notas_helicoptero")
+        .update({ texto, actualizado_en: new Date().toISOString() })
+        .eq("id", id);
+      if (error) { alert("No se ha podido guardar: " + error.message); return; }
+      cargarNotas();
+    }
+
+    async function añadirNota() {
+      if (hayNotaEnEdicion()) return;
+      const cuadro = document.getElementById("notaNueva");
+      const texto = cuadro.value.trim();
+      if (!texto) return;
+      cuadro.value = "";
+      const { error } = await client.from("notas_helicoptero")
+        .insert({ helicoptero_id: helicopteroId, texto });
+      if (error) {
+        cuadro.value = texto;
+        alert("No se ha podido guardar: " + error.message);
+        return;
+      }
+      cargarNotas();
+    }
+
+    async function eliminarNota(id) {
+      if (hayNotaEnEdicion()) return;
+      if (!confirm("¿Eliminar esta observación?")) return;
+      const { error } = await client.from("notas_helicoptero").delete().eq("id", id);
+      if (error) { alert("No se ha podido eliminar: " + error.message); return; }
+      cargarNotas();
+    }
+
+    window.addEventListener("beforeunload", (e) => {
+      const sinGuardar = document.getElementById("notaNueva").value.trim() ||
+        (notaEnEdicion && notaEnEdicion.cuadro.value !== notaEnEdicion.original);
+      if (sinGuardar) e.preventDefault();
+    });
 
     async function cambiarFechaOrigen() {
       const fecha = document.getElementById("fechaOrigen").value;
@@ -583,6 +694,7 @@
     }
 
     cargarItems();
+    cargarNotas();
     cargarDocumentos();
     cargarCategorias();
   </script>
