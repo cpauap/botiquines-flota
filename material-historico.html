@@ -115,26 +115,23 @@
         return;
       }
 
-      const relevantes = logs.filter(l => {
-        const nuevo = l.datos_nuevos;
-        const anterior = l.datos_anteriores;
-        return (nuevo && nuevo.base_id === baseId) || (anterior && anterior.base_id === baseId);
-      });
-
       const ultimoPorUnidad = {};
-      relevantes.forEach(l => { ultimoPorUnidad[l.registro_id] = l; });
+      logs.forEach(l => { ultimoPorUnidad[l.registro_id] = l; });
+
+      // Solo las unidades que en esa fecha estaban en esta base (las trasladadas salen en la nueva).
+      const unidades = Object.values(ultimoPorUnidad)
+        .map(l => l.datos_nuevos)
+        .filter(u => u && u.base_id === baseId);
 
       filas.innerHTML = "";
-      Object.values(ultimoPorUnidad).forEach(l => {
-        const u = l.datos_nuevos;
-        if (!u) return;
+      unidades.forEach(u => {
         const tr = document.createElement("tr");
         tr.innerHTML = `<td>${mapaCategorias[u.categoria_id] || ""}</td><td>${u.marca}</td><td>${u.modelo || ""}</td><td>${u.numero_serie || ""}</td><td>${formatearFecha(u.fecha_caducidad)}</td><td>${u.estado}</td>`;
         filas.appendChild(tr);
       });
 
-      if (Object.keys(ultimoPorUnidad).length === 0) {
-        filas.innerHTML = "<tr><td colspan='6'>No hay datos registrados hasta esa fecha.</td></tr>";
+      if (unidades.length === 0) {
+        filas.innerHTML = "<tr><td colspan='6'>No hay unidades registradas en esta base en esa fecha.</td></tr>";
       }
     }
 
