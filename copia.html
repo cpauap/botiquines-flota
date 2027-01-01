@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Copia de documentos</title>
+<link rel="stylesheet" href="estilo.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  progress { width: 100%; height: 18px; margin-top: 12px; }
+  #estado { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+  <div class="barra-superior">
+    <h1>Copia de documentos</h1>
+    <button onclick="window.location.href='inicio.html'">← Inicio</button>
+  </div>
+  <div class="contenedor">
+    <div class="tarjeta">
+      <p>Descarga en un solo archivo ZIP todos los documentos y fotos de la app, ordenados por helicóptero y por base. No cambia ni borra nada.</p>
+      <p>Mejor con wifi, y sin cerrar esta página hasta que termine.</p>
+      <button id="botonCopia" onclick="hacerCopia()">Hacer la copia</button>
+      <progress id="progreso" style="display:none"></progress>
+      <p id="estado" role="status"></p>
+      <ul id="fallos"></ul>
+      <p id="enlace"></p>
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = "https://pfyvliaknlpuawuppsko.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_f3F70B-1EnU3aRpQaFu7_A_szShexxl";
+    const client = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    const TANDA = 1000;
+    const ALMACENES = ["documentos-helicopteros", "fotos-helicopteros", "documentos-bases", "documentos-material"];
+
+    async function comprobarSesion() {
+      const { data } = await client.auth.getSession();
+      if (!data.session) window.location.href = "index.html";
+    }
+
+    // Supabase devuelve como mucho 1.000 filas cada vez: se lee por tandas.
+    async function leerTabla(tabla) {
+      const filas = [];
+      while (true) {
+        const { data, error } = await client.from(tabla).select("*").order("id").range(filas.length, filas.length + TANDA - 1);
+        if (error) throw error;
+        filas.push(...data);
+        if (data.length < TANDA) return filas;
+      }
+    }
+
+    // Lista lo que hay guardado de verdad, también los archivos que ya no tienen ficha.
+    async function listarArchivos(almacen, carpeta = "") {
+      const archivos = [];
+      let leidos = 0;
+      while (true) {
+        const { data, error } = await client.storage.from(almacen)
+          .list(carpeta, { limit: TANDA, offset: leidos, sortBy: { column: "name", order: "asc" } });
+        if (error) throw error;
+        for (const x of data) {
+          const ruta = carpeta ? carpeta + "/" + x.name : x.name;
+          if (x.id) archivos.push({ almacen, ruta, tamano: x.metadata.size, creado: x.created_at });
+          else archivos.push(...await listarArchivos(almacen, ruta));
+        }
+        leidos += data.length;
+        if (data.length < TANDA) return archivos;
+      }
+    }
+
+    function limpiar(texto) {
+      const limpio = String(texto || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").replace(/\s+/g, " ").trim();
+      return limpio.slice(0, 80).replace(/[. ]+$/, "") || "Sin nombre";
+    }
+
+    function fechaLocal(fecha) {
+      const d = new Date(fecha);
+      const dos = n => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}`;
+    }
+
+    // Decide la carpeta y el nombre de cada archivo dentro del ZIP.
+    async function prepararLista() {
+      const [helis, bases, material, categorias, docsHeli, docsBase, docsMaterial] = await Promise.all(
+        ["helicopteros", "bases", "material_seguridad", "categorias_material", "documentos", "documentos_base", "documentos_material"].map(leerTabla));
+      const archivos = (await Promise.all(ALMACENES.map(a => listarArchivos(a)))).flat();
+
+      const nombreDe = (filas, id) => (filas.find(f => f.id === id) || {}).nombre;
+      const fichas = new Map();
+      const apuntar = (almacen, ruta, ficha) => fichas.set(almacen + "/" + ruta, ficha);
+
+      docsHeli.forEach(d => apuntar("documentos-helicopteros", d.url,
+        { carpeta: ["Botiquines", nombreDe(helis, d.helicoptero_id)], nombre: d.nombre, fecha: d.creado_en }));
+      docsBase.forEach(d => apuntar("documentos-bases", d.url,
+        { carpeta: ["Material", nombreDe(bases, d.base_id)], nombre: d.nombre, fecha: d.creado_en }));
+      docsMaterial.forEach(d => {
+        const m = material.find(x => x.id === d.material_id) || {};
+        const unidad = [nombreDe(categorias, m.categoria_id), m.marca, m.modelo, m.numero_serie].filter(Boolean).join(" ");
+        apuntar("documentos-material", d.url,
+          { carpeta: ["Material", nombreDe(bases, m.base_id), unidad], nombre: d.nombre, fecha: d.creado_en });
+      });
+      const marcaFoto = "/fotos-helicopteros/";
+      helis.filter(h => h.foto_url && h.foto_url.includes(marcaFoto)).forEach(h => {
+        const ruta = decodeURIComponent(h.foto_url.split(marcaFoto)[1].split("?")[0]);
+        apuntar("fotos-helicopteros", ruta, { carpeta: ["Botiquines", h.nombre], nombre: "Foto" });
+      });
+
+      const existentes = new Set(archivos.map(a => a.almacen + "/" + a.ruta));
+      const sinArchivo = [...fichas].filter(([clave]) => !existentes.has(clave))
+        .map(([, f]) => f.carpeta.filter(Boolean).concat(f.nombre).join(" / "));
+
+      const usados = new Set();
+      archivos.forEach(a => {
+        const ficha = fichas.get(a.almacen + "/" + a.ruta);
+        const original = a.ruta.split("/").pop();
+        const extension = (original.match(/\.[A-Za-z0-9]{1,5}$/) || [""])[0];
+        a.ficha = ficha ? ficha.nombre : "(no aparece en ninguna ficha de la app)";
+        a.fecha = fechaLocal((ficha && ficha.fecha) || a.creado);
+        let carpeta = "Sin ficha en la app", nombre = original.slice(0, original.length - extension.length);
+        if (ficha) {
+          carpeta = ficha.carpeta.map(limpiar).join("/");
+          nombre = ficha.nombre || nombre;
+          if (extension && nombre.toLowerCase().endsWith(extension.toLowerCase())) nombre = nombre.slice(0, -extension.length);
+        }
+        const inicio = `${carpeta}/${a.fecha} ${limpiar(nombre)}`;
+        let destino = inicio + extension;
+        for (let n = 2; usados.has(destino.toLowerCase()); n++) destino = `${inicio} (${n})${extension}`;
+        usados.add(destino.toLowerCase());
+        a.destino = destino;
+      });
+      return { archivos, sinArchivo };
+    }
+
+    async function descargar(archivo) {
+      let motivo = "";
+      for (let intento = 1; intento <= 3; intento++) {
+        try {
+          const { data, error } = await client.storage.from(archivo.almacen).download(archivo.ruta);
+          if (error) throw error;
+          const bytes = new Uint8Array(await data.arrayBuffer());
+          if (bytes.length !== archivo.tamano) throw new Error("ha llegado incompleto");
+          archivo.bytes = bytes;
+          return;
+        } catch (e) {
+          motivo = e.message || "error de descarga";
+        }
+      }
+      archivo.error = motivo;
+    }
+
+    const TABLA_CRC = Array.from({ length: 256 }, (_, n) => {
+      for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1;
+      return n >>> 0;
+    });
+
+    function crc32(bytes) {
+      let c = 0xFFFFFFFF;
+      for (let i = 0; i < bytes.length; i++) c = TABLA_CRC[(c ^ bytes[i]) & 255] ^ (c >>> 8);
+      return (c ^ 0xFFFFFFFF) >>> 0;
+    }
+
+    // ZIP sin comprimir: casi todo son PDF, Word y fotos, que ya vienen comprimidos.
+    function crearZip(entradas) {
+      const partes = [], indice = [];
+      let posicion = 0, tamanoIndice = 0;
+      for (const { nombre, bytes, fecha } of entradas) {
+        const nombreBytes = new TextEncoder().encode(nombre);
+        const [anio, mes, dia] = fecha.split("-").map(Number);
+        const cabecera = new DataView(new ArrayBuffer(30));
+        const central = new DataView(new ArrayBuffer(46));
+        cabecera.setUint32(0, 0x04034b50, true);
+        central.setUint32(0, 0x02014b50, true);
+        central.setUint16(4, 20, true);
+        for (const [vista, d] of [[cabecera, 4], [central, 6]]) {
+          vista.setUint16(d, 20, true);
+          vista.setUint16(d + 2, 0x0800, true); // nombres en UTF-8, para las tildes
+          vista.setUint16(d + 8, ((anio - 1980) << 9) | (mes << 5) | dia, true);
+          vista.setUint32(d + 10, crc32(bytes), true);
+          vista.setUint32(d + 14, bytes.length, true);
+          vista.setUint32(d + 18, bytes.length, true);
+          vista.setUint16(d + 22, nombreBytes.length, true);
+        }
+        central.setUint32(42, posicion, true);
+        partes.push(cabecera, nombreBytes, bytes);
+        indice.push(central, nombreBytes);
+        posicion += 30 + nombreBytes.length + bytes.length;
+        tamanoIndice += 46 + nombreBytes.length;
+      }
+      const final = new DataView(new ArrayBuffer(22));
+      final.setUint32(0, 0x06054b50, true);
+      final.setUint16(8, entradas.length, true);
+      final.setUint16(10, entradas.length, true);
+      final.setUint32(12, tamanoIndice, true);
+      final.setUint32(16, posicion, true);
+      return new Blob([...partes, ...indice, final], { type: "application/zip" });
+    }
+
+    function crearListado(archivos) {
+      const celda = t => '"' + String(t).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
+      const filas = [["Archivo en la copia", "Nombre en la app", "Fecha", "Tamaño (bytes)", "Resultado", "Lugar en Supabase"]];
+      archivos.forEach(a => filas.push([a.destino, a.ficha, a.fecha.split("-").reverse().join("/"), a.tamano,
+        a.error ? "NO COPIADO: " + a.error : "Copiado", a.almacen + "/" + a.ruta]));
+      return new TextEncoder().encode("\ufeff" + filas.map(f => f.map(celda).join(";")).join("\r\n"));
+    }
+
+    async function hacerCopia() {
+      const boton = document.getElementById("botonCopia");
+      const estado = document.getElementById("estado");
+      const progreso = document.getElementById("progreso");
+      const listaFallos = document.getElementById("fallos");
+      const enlace = document.getElementById("enlace");
+      boton.disabled = true;
+      listaFallos.innerHTML = "";
+      enlace.innerHTML = "";
+      estado.innerText = "Buscando los archivos...";
+      try {
+        const { archivos, sinArchivo } = await prepararLista();
+        if (archivos.length === 0) throw new Error("no se ha encontrado ningún archivo. Cierra sesión, vuelve a entrar y repite la copia");
+
+        progreso.max = archivos.length;
+        progreso.value = 0;
+        progreso.style.display = "block";
+        const cola = [...archivos];
+        const trabajador = async () => {
+          while (cola.length) {
+            await descargar(cola.shift());
+            progreso.value++;
+            estado.innerText = `Descargando: ${progreso.value} de ${archivos.length}`;
+          }
+        };
+        await Promise.all([1, 2, 3, 4].map(trabajador));
+
+        const copiados = archivos.filter(a => a.bytes);
+        const fallidos = archivos.filter(a => a.error);
+        if (copiados.length === 0) throw new Error("no se ha podido descargar ningún archivo. Comprueba la conexión");
+
+        const hoy = fechaLocal(new Date());
+        const incompleta = fallidos.length > 0 || sinArchivo.length > 0;
+        const zip = crearZip([{ nombre: "Listado.csv", bytes: crearListado(archivos), fecha: hoy },
+          ...copiados.map(a => ({ nombre: a.destino, bytes: a.bytes, fecha: a.fecha }))]);
+
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(zip);
+        a.download = `Documentos-botiquines-${hoy.split("-").reverse().join("-")}${incompleta ? "-INCOMPLETA" : ""}.zip`;
+        a.innerText = "Guardar el ZIP otra vez";
+        enlace.appendChild(a);
+        a.click();
+
+        const megas = (zip.size / 1e6).toLocaleString("es-ES", { maximumFractionDigits: 1 });
+        estado.innerText = incompleta
+          ? `COPIA INCOMPLETA: ${copiados.length} de ${archivos.length} archivos (${megas} MB). Esto es lo que falta:`
+          : `Copia completa: ${copiados.length} de ${archivos.length} archivos (${megas} MB). Mira en Descargas.`;
+        fallidos.map(f => `${f.destino}: ${f.error}`)
+          .concat(sinArchivo.map(s => `${s}: está en la app, pero su archivo no existe`))
+          .forEach(t => { const li = document.createElement("li"); li.innerText = t; listaFallos.appendChild(li); });
+      } catch (e) {
+        estado.innerText = "No se ha podido hacer la copia: " + (e.message || "error desconocido") + ".";
+      }
+      progreso.style.display = "none";
+      boton.disabled = false;
+    }
+
+    comprobarSesion();
+  </script>
+</body>
+</html>
