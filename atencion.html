@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel de atención</title>
+<link rel="stylesheet" href="estilo.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  h2 { font-size: 19px; margin: 24px 0 4px; }
+  .explicacion { font-size: 13px; color: #55636F; margin: 4px 0 12px; }
+  .grupo { background: var(--blanco); border: 1px solid var(--gris-borde); border-radius: 8px; margin-bottom: 12px; overflow: hidden; }
+  .grupo-titulo { background: var(--azul-acero); color: var(--blanco); font-weight: 600; padding: 9px 12px; }
+  .linea { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border-top: 1px solid var(--gris-borde); color: var(--texto); text-decoration: none; }
+  a.linea:hover { text-decoration: underline; }
+  .linea-texto { min-width: 0; overflow-wrap: anywhere; }
+  .linea-detalle { font-size: 13px; color: #55636F; }
+  .linea-fecha { text-align: right; white-space: nowrap; font-size: 14px; }
+  .linea-plazo { font-size: 13px; font-weight: 600; }
+  .vacio { padding: 12px; }
+  details { margin-top: 16px; }
+  summary { cursor: pointer; font-weight: 600; color: var(--azul-acero); padding: 8px 0; }
+</style>
+</head>
+<body>
+  <div class="barra-superior">
+    <h1>Panel de atención</h1>
+    <button onclick="window.location.href='inicio.html'">← Inicio</button>
+  </div>
+  <div class="contenedor">
+    <div id="contenido">Cargando...</div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = "https://pfyvliaknlpuawuppsko.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_f3F70B-1EnU3aRpQaFu7_A_szShexxl";
+    const client = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    const DIAS_ROJO = 15;
+    const DIAS_AMARILLO = 45;
+    // Los respiradores no se actualizan de momento. Para volver a verlos, dejar la lista vacía: []
+    const CATEGORIAS_IGNORADAS = ["Respirador"];
+    const TANDA = 1000;
+
+    function formatearFecha(fechaISO) {
+      if (!fechaISO) return "";
+      const [anio, mes, dia] = fechaISO.split("-");
+      return `${dia}/${mes}/${anio}`;
+    }
+
+    function diasHasta(fechaISO) {
+      const hoy = new Date().toISOString().split("T")[0];
+      return Math.round((new Date(fechaISO) - new Date(hoy)) / (1000 * 60 * 60 * 24));
+    }
+
+    // Sin fecha también requiere atención: no se puede saber si está caducado.
+    function requiereAtencion(fecha) {
+      return !fecha || diasHasta(fecha) <= DIAS_AMARILLO;
+    }
+
+    function textoPlazo(fecha) {
+      if (!fecha) return "FALTA LA FECHA";
+      const dias = diasHasta(fecha);
+      if (dias < 0) return "CADUCADO";
+      if (dias === 0) return "Caduca hoy";
+      return dias === 1 ? "Queda 1 día" : `Quedan ${dias} días`;
+    }
+
+    // Supabase devuelve como mucho 1.000 filas cada vez: se lee por tandas.
+    async function leerTodo(crearConsulta) {
+      const filas = [];
+      while (true) {
+        const { data, error } = await crearConsulta().order("id").range(filas.length, filas.length + TANDA - 1);
+        if (error) throw error;
+        filas.push(...data);
+        if (data.length < TANDA) return filas;
+      }
+    }
+
+    function crear(etiqueta, clase, texto) {
+      const el = document.createElement(etiqueta);
+      if (clase) el.className = clase;
+      if (texto) el.textContent = texto;
+      return el;
+    }
+
+    function crearLinea(aviso) {
+      const linea = crear("a", "linea");
+      linea.href = aviso.enlace;
+      const texto = crear("div", "linea-texto");
+      texto.append(crear("div", "", aviso.titulo), crear("div", "linea-detalle", aviso.detalle));
+      linea.append(texto);
+      if (!aviso.sinPlazo) {
+        linea.classList.add(!aviso.fecha || diasHasta(aviso.fecha) <= DIAS_ROJO ? "rojo" : "ambar");
+        const fecha = crear("div", "linea-fecha");
+        fecha.append(crear("div", "linea-plazo", textoPlazo(aviso.fecha)), crear("div", "", formatearFecha(aviso.fecha)));
+        linea.append(fecha);
+      }
+      return linea;
+    }
+
+    function pintarGrupos(destino, avisos) {
+      const grupos = new Map();
+      [...avisos]
+        .sort((a, b) => (a.fecha || "").localeCompare(b.fecha || ""))
+        .forEach(a => grupos.set(a.grupo, [...(grupos.get(a.grupo) || []), a]));
+      [...grupos.keys()].sort((a, b) => a.localeCompare(b)).forEach(nombre => {
+        const div = crear("div", "grupo");
+        div.append(crear("div", "grupo-titulo", nombre), ...grupos.get(nombre).map(crearLinea));
+        destino.append(div);
+      });
+    }
+
+    function pintarSeccion(destino, titulo, explicacion, avisos) {
+      destino.append(crear("h2", "", titulo), crear("p", "explicacion", explicacion));
+      if (avisos.length === 0) destino.append(crear("div", "grupo vacio", "Nada caducado ni a 45 días o menos."));
+      pintarGrupos(destino, avisos);
+    }
+
+    function pintarPlegada(destino, titulo, explicacion, avisos) {
+      if (avisos.length === 0) return;
+      const details = crear("details");
+      details.append(crear("summary", "", `${titulo} (${avisos.length})`), crear("p", "explicacion", explicacion));
+      pintarGrupos(details, avisos);
+      destino.append(details);
+    }
+
+    async function cargar() {
+      const { data: sesion } = await client.auth.getSession();
+      if (!sesion.session) { window.location.href = "index.html"; return; }
+
+      const [bases, helicopteros, botiquines, items, categorias, unidades, categoriasMaterial, lotes] = await Promise.all([
+        leerTodo(() => client.from("bases").select("id, nombre")),
+        leerTodo(() => client.from("helicopteros").select("id, nombre, estado, base_id")),
+        leerTodo(() => client.from("botiquines").select("id, helicoptero_id")),
+        leerTodo(() => client.from("items").select("id, botiquin_id, categoria_id, marca, modelo, cantidad, caduca, fecha_caducidad").eq("estado", "activo")),
+        leerTodo(() => client.from("categorias_producto").select("id, nombre")),
+        leerTodo(() => client.from("material_seguridad").select("id, base_id, categoria_id, nombre, marca, modelo, numero_serie, fecha_caducidad").eq("estado", "activo")),
+        leerTodo(() => client.from("categorias_material").select("id, nombre")),
+        leerTodo(() => client.from("almacen").select("id, categoria_id, marca, modelo, cantidad, caduca, fecha_caducidad"))
+      ]);
+
+      // Sin permisos, Supabase devuelve listas vacías en vez de un error: no dar por bueno un panel vacío.
+      if (bases.length === 0 || helicopteros.length === 0) throw new Error("Sin datos");
+
+      const nombres = (lista) => Object.fromEntries(lista.map(x => [x.id, x.nombre]));
+      const nombreBase = nombres(bases);
+      const nombreCategoria = nombres(categorias);
+      const nombreMaterial = nombres(categoriasMaterial);
+      const producto = (x) => [x.marca, x.modelo].filter(Boolean).join(" ") + ` (${x.cantidad} u)`;
+
+      const enServicio = [], fueraServicio = [];
+      helicopteros.forEach(h => {
+        const base = nombreBase[h.base_id] || "Sin base";
+        const parado = h.estado !== "en servicio" || base === "En mantenimiento";
+        const destino = parado ? fueraServicio : enServicio;
+        const comun = { grupo: `${h.nombre} · ${base}`, enlace: "botiquin.html?helicoptero=" + h.id };
+        const susBotiquines = botiquines.filter(b => b.helicoptero_id === h.id).map(b => b.id);
+        const susItems = items.filter(i => susBotiquines.includes(i.botiquin_id));
+        if (susItems.length === 0) {
+          destino.push({ ...comun, titulo: "Botiquín sin productos", detalle: "No hay nada registrado en la app.", sinPlazo: true });
+        }
+        susItems.filter(i => i.caduca && requiereAtencion(i.fecha_caducidad)).forEach(i => {
+          destino.push({ ...comun, titulo: nombreCategoria[i.categoria_id] || "Sin categoría", detalle: producto(i), fecha: i.fecha_caducidad });
+        });
+      });
+
+      const enBases = [], enAlmacen = [], enSemasa = [];
+      let ignoradas = 0;
+      unidades.filter(u => requiereAtencion(u.fecha_caducidad)).forEach(u => {
+        const categoria = nombreMaterial[u.categoria_id] || "Sin categoría";
+        if (CATEGORIAS_IGNORADAS.includes(categoria)) { ignoradas++; return; }
+        const base = nombreBase[u.base_id] || "Sin base";
+        const destino = base === "SEMASA" ? enSemasa : base === "Almacén" ? enAlmacen : enBases;
+        destino.push({
+          grupo: base === "Almacén" ? "Material de supervivencia" : base,
+          enlace: "material-detalle.html?id=" + u.id,
+          titulo: categoria,
+          detalle: [u.nombre, u.marca, u.modelo && "P/N " + u.modelo, u.numero_serie && "S/N " + u.numero_serie].filter(Boolean).join(" · "),
+          fecha: u.fecha_caducidad
+        });
+      });
+
+      lotes.filter(l => l.caduca && requiereAtencion(l.fecha_caducidad)).forEach(l => {
+        enAlmacen.push({ grupo: "Productos de botiquín", enlace: "almacen.html", titulo: nombreCategoria[l.categoria_id] || "Sin categoría", detalle: producto(l), fecha: l.fecha_caducidad });
+      });
+
+      const contenido = document.getElementById("contenido");
+      contenido.textContent = "";
+      pintarSeccion(contenido, "Botiquines en servicio", "Helicópteros en servicio con algún producto caducado o a 45 días o menos. Toca una línea para abrir el botiquín.", enServicio);
+      pintarSeccion(contenido, "Material en las bases", "Chalecos, balsas y balizas. Toca una línea para abrir la ficha.", enBases);
+
+      contenido.append(crear("h2", "", "Menos urgente"));
+      if (fueraServicio.length + enAlmacen.length + enSemasa.length === 0) contenido.append(crear("p", "explicacion", "Nada pendiente."));
+      pintarPlegada(contenido, "Helicópteros fuera de servicio", "Hay que resolverlo antes de que vuelvan a servicio.", fueraServicio);
+      pintarPlegada(contenido, "En el almacén", "Lotes y unidades guardados que no conviene enviar a ninguna base.", enAlmacen);
+      pintarPlegada(contenido, "En SEMASA", "Ya enviado a revisión.", enSemasa);
+
+      if (ignoradas > 0) contenido.append(crear("p", "explicacion", `No se muestran ${ignoradas} respiradores caducados o próximos a caducar, porque de momento no se van a actualizar.`));
+    }
+
+    cargar().catch(e => {
+      console.error(e);
+      document.getElementById("contenido").textContent = "No se han podido cargar los datos. Recarga la página.";
+    });
+  </script>
+</body>
+</html>
